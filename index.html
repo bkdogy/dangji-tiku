@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>党校集中培训题库 · 刷题</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#home" data-nav="home">
+      <span class="brand-mark">党</span>
+      <span class="brand-text">
+        <strong>党校集中培训题库</strong>
+        <em>2026 年 12 月修订版</em>
+      </span>
+    </a>
+    <nav class="nav">
+      <a href="#home" data-nav="home">刷题</a>
+      <a href="#wrong" data-nav="wrong">错题本<span class="badge" id="wrongBadge" hidden>0</span></a>
+      <a href="#stats" data-nav="stats">统计</a>
+    </nav>
+  </div>
+</header>
+
+<main id="app" class="wrap"></main>
+
+<footer class="foot">
+  <p>题库共 <span id="footTotal">286</span> 题 · 数据保存在本机浏览器</p>
+</footer>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
