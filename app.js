@@ -354,7 +354,7 @@
     }
 
     var hint = '';
-    if (!item.opts) hint = '简答题：先在心中作答，再查看参考答案并自评。';
+    if (!item.opts) hint = '简答题：在下方写出你的答案，提交后自动与参考答案比对要点。';
     else if (item.type === 'multi') hint = '多选题：选出全部正确答案后提交。';
 
     var chosenNow = (R && R.chosen) ? R.chosen : [];
@@ -363,7 +363,8 @@
       if (answered) {
         actions = '<button class="btn primary" id="nextBtn">下一题</button>';
       } else if (!revealed) {
-        actions = '<button class="btn primary" id="revealBtn">查看参考答案</button>';
+        actions = '<button class="btn primary" id="submitShort">提交答案</button>' +
+          '<button class="btn ghost sm" id="revealBtn">不会，直接看答案</button>';
       } else {
         actions = '';
       }
@@ -376,9 +377,20 @@
           (chosenNow.length ? '' : ' disabled') + '>提交答案</button>';
     }
 
+    var cmp = (R && R.cmp) ? R.cmp : null;
+
     var shortBox = '';
-    if (!item.opts && revealed) {
-      shortBox = '<div class="short-answer"><span class="lab">参考答案</span>' + esc(item.a) + '</div>';
+    if (!item.opts) {
+      if (answered || revealed) {
+        shortBox = '<div class="short-answer"><span class="lab">参考答案</span>' + esc(item.a) + '</div>';
+      } else {
+        shortBox = '<div class="short-editor">' +
+          '<textarea id="shortInput" class="short-input" rows="5" placeholder="在这里写下你的答案，可以按要点分条写…">' +
+            esc((R && R.text) || '') +
+          '</textarea>' +
+          '<div class="short-tip">提交后自动比对参考答案的要点，命中率达到 80% 判定为正确；按 Ctrl / ⌘ + Enter 也可提交。</div>' +
+        '</div>';
+      }
     }
 
     var selfAssess = '';
@@ -396,6 +408,24 @@
           '<b>' + (R.correct ? '回答正确' : '回答错误') + '</b>' +
           '　正确答案：<span class="ans">' + esc(item.answer) + '</span>' +
           (R.correct ? '' : '　你的选择：<span class="ans">' + esc((R.chosen || []).join('')) + '</span>') +
+          '</div>';
+      } else if (cmp) {
+        var cpct = Math.round(cmp.score * 100);
+        var verdict = cmp.correct ? '回答正确' : (cpct >= 50 ? '回答不完整' : '回答错误');
+        feedback = '<div class="feedback ' + (cmp.correct ? 'ok' : 'bad') + '">' +
+            '<b>' + verdict + '</b>　要点命中 ' + cmp.hit + ' / ' + cmp.total +
+            '　覆盖度 <span class="ans">' + cpct + '%</span></div>' +
+          '<div class="cmp">' +
+            '<div class="cmp-head"><span class="lab">你的作答</span>' +
+              '<span class="cmp-mine">' + esc(cmp.text) + '</span></div>' +
+            '<ul class="cmp-list">' + cmp.points.map(function (p) {
+              return '<li class="' + (p.hit ? 'hit' : 'miss') + '">' +
+                '<span class="mk">' + (p.hit ? '✓' : '✗') + '</span>' +
+                '<span class="tx">' + esc(p.t) + '</span></li>';
+            }).join('') + '</ul>' +
+            '<div class="cmp-foot"><span>判定不符？</span>' +
+              '<button class="link" id="markOk">改为答对</button>' +
+              '<button class="link" id="markNo">改为答错</button></div>' +
           '</div>';
       } else {
         feedback = '<div class="feedback ' + (R.correct ? 'ok' : 'bad') + '">' +
@@ -481,6 +511,128 @@
     if (selfOk) selfOk.addEventListener('click', function () { finishShort(true); });
     var selfNo = $('#selfNo');
     if (selfNo) selfNo.addEventListener('click', function () { finishShort(false); });
+
+    var submitShortBtn = $('#submitShort');
+    if (submitShortBtn) submitShortBtn.addEventListener('click', submitShort);
+
+    var shortInput = $('#shortInput');
+    if (shortInput) {
+      shortInput.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); submitShort(); }
+      });
+    }
+
+    var markOk = $('#markOk');
+    if (markOk) markOk.addEventListener('click', function () { amendShort(true); });
+    var markNo = $('#markNo');
+    if (markNo) markNo.addEventListener('click', function () { amendShort(false); });
+  }
+
+  /* ---------- 简答题：文本比对 ---------- */
+  function normText(s) {
+    return String(s == null ? '' : s)
+      .replace(/[\s\u3000]+/g, '')
+      .replace(/[，。、；：？！“”‘’（）《》【】·,.;:?!"'()\[\]<>…—\-~]/g, '')
+      .toLowerCase();
+  }
+
+  function bigramCount(s) {
+    var m = {};
+    for (var i = 0; i < s.length - 1; i++) {
+      var g = s.substr(i, 2);
+      m[g] = (m[g] || 0) + 1;
+    }
+    return m;
+  }
+
+  /* 单个要点被用户答案覆盖的比例（0~1） */
+  function coverageOf(point, userNorm) {
+    var p = normText(point);
+    if (!p || !userNorm) return 0;
+    if (userNorm.indexOf(p) >= 0) return 1;
+    var bp = bigramCount(p), bu = bigramCount(userNorm);
+    var hit = 0, tot = 0;
+    Object.keys(bp).forEach(function (g) {
+      tot += bp[g];
+      hit += Math.min(bp[g], bu[g] || 0);
+    });
+    return tot ? hit / tot : 0;
+  }
+
+  /* 参考答案按标点切成若干要点 */
+  function splitPoints(ans) {
+    return String(ans || '')
+      .split(/[，。；、：？！\n]+/)
+      .map(function (s) { return s.trim(); })
+      .filter(function (s) { return normText(s).length >= 4; });
+  }
+
+  function compareShort(item, text) {
+    var userNorm = normText(text);
+    var pts = splitPoints(item.a);
+    if (!pts.length) pts = [item.a];
+
+    var points = pts.map(function (t) {
+      var c = coverageOf(t, userNorm);
+      return { t: t, c: c, hit: c >= 0.7 };
+    });
+    var sum = points.reduce(function (a, p) { return a + Math.min(1, p.c); }, 0);
+    var score = sum / points.length;
+    return {
+      points: points,
+      total: points.length,
+      hit: points.filter(function (p) { return p.hit; }).length,
+      score: score,
+      correct: score >= 0.8,
+      text: text
+    };
+  }
+
+  function submitShort() {
+    var item = currentItem();
+    var R = session.results[session.idx];
+    if (R && typeof R.correct === 'boolean') return;
+
+    var el = $('#shortInput');
+    var text = el ? el.value.trim() : '';
+    if (normText(text).length < 4) {
+      toast('答案太短了，请补充后再提交');
+      if (el) el.focus();
+      return;
+    }
+    var cmp = compareShort(item, text);
+    session.results[session.idx] = { chosen: [], correct: cmp.correct, cmp: cmp, text: text };
+    record(item, cmp.correct);
+    renderPractice();
+  }
+
+  /* 人工改写判定：撤销上一次记录后按新结果重记 */
+  function amendShort(correct) {
+    var item = currentItem();
+    var R = session.results[session.idx];
+    if (!R || typeof R.correct !== 'boolean' || R.correct === correct) return;
+
+    var s = store.stats;
+    s.total = Math.max(0, s.total - 1);
+    if (R.correct) s.correct = Math.max(0, s.correct - 1);
+    var bt = s.byType[item.type];
+    bt.t = Math.max(0, bt.t - 1);
+    if (R.correct) bt.c = Math.max(0, bt.c - 1);
+    var dk = dayKey();
+    if (s.days[dk]) {
+      s.days[dk].t = Math.max(0, s.days[dk].t - 1);
+      if (R.correct) s.days[dk].c = Math.max(0, s.days[dk].c - 1);
+    }
+    if (!R.correct) {
+      var w = store.wrong[item.id];
+      if (w) {
+        w.count -= 1;
+        if (w.count <= 0) delete store.wrong[item.id];
+      }
+    }
+    R.correct = correct;
+    record(item, correct);
+    renderPractice();
   }
 
   function submitChoice(chosen) {
